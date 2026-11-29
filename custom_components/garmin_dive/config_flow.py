@@ -16,6 +16,7 @@ from homeassistant.config_entries import (
     OptionsFlow,
 )
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
+from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .api import GarminDiveClient
@@ -54,6 +55,12 @@ class GarminDiveConfigFlow(ConfigFlow, domain=DOMAIN):
         self._auth: GarminDiveAuth | None = None
         self._mfa_future: asyncio.Future[str] | None = None
         self._login_task: asyncio.Task[dict[str, Any]] | None = None
+
+    @callback
+    def async_remove(self) -> None:
+        """Cancel a login still waiting on an MFA code when the flow is abandoned."""
+        if self._login_task is not None and not self._login_task.done():
+            self._login_task.cancel()
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         if user_input is None:
@@ -101,7 +108,6 @@ class GarminDiveConfigFlow(ConfigFlow, domain=DOMAIN):
         async def run_login() -> dict[str, Any]:
             assert self._auth is not None
             return await self._auth.login(
-                hass=self.hass,
                 email=email,
                 password=password,
                 mfa_provider=mfa_provider,

@@ -25,20 +25,10 @@ def _token_response(access: str = "dive-access", expires_in: int = 86399) -> dic
     }
 
 
-# Helper: run a sync function as if it were submitted to a thread pool, for tests.
-def _run_sync(fn, *args, **kwargs):
-    fut = asyncio.get_running_loop().create_future()
-    try:
-        fut.set_result(fn(*args, **kwargs))
-    except Exception as e:
-        fut.set_exception(e)
-    return fut
-
-
 async def test_login_calls_ha_garmin_then_exchanges_dive_audience():
     """Successful login (no MFA): calls ha_garmin.login, exchanges for Dive audience."""
     fake_ha = MagicMock()
-    fake_ha.login = MagicMock(return_value=MagicMock())  # AuthResult, ignored
+    fake_ha.login = AsyncMock(return_value=MagicMock())  # AuthResult, ignored
     fake_ha.di_token = "connect-access"
 
     api = MagicMock()
@@ -49,12 +39,11 @@ async def test_login_calls_ha_garmin_then_exchanges_dive_audience():
 
     auth = GarminDiveAuth(ha_auth=fake_ha, api=api)
     profile = await auth.login(
-        hass=MagicMock(async_add_executor_job=_run_sync),
         email="test@example.invalid",
         password="secret",
     )
 
-    fake_ha.login.assert_called_once_with("test@example.invalid", "secret")
+    fake_ha.login.assert_awaited_once_with("test@example.invalid", "secret")
     api.exchange_dive_audience.assert_awaited_once_with(connect_bearer="connect-access")
     assert profile["profileId"] == 999000111
     assert auth.profile_id == 999000111
@@ -65,8 +54,8 @@ async def test_login_calls_ha_garmin_then_exchanges_dive_audience():
 async def test_login_handles_mfa_via_provider():
     """When ha_garmin raises GarminMFARequired, login awaits the mfa_provider."""
     fake_ha = MagicMock()
-    fake_ha.login = MagicMock(side_effect=GarminMFARequired("MFA required"))
-    fake_ha.complete_mfa = MagicMock(return_value=MagicMock())
+    fake_ha.login = AsyncMock(side_effect=GarminMFARequired("MFA required"))
+    fake_ha.complete_mfa = AsyncMock(return_value=MagicMock())
     fake_ha.di_token = "connect-access"
 
     api = MagicMock()
@@ -78,14 +67,51 @@ async def test_login_handles_mfa_via_provider():
 
     auth = GarminDiveAuth(ha_auth=fake_ha, api=api)
     await auth.login(
-        hass=MagicMock(async_add_executor_job=_run_sync),
         email="x@example.invalid",
         password="secret",
         mfa_provider=mfa_provider,
     )
 
-    fake_ha.login.assert_called_once()
-    fake_ha.complete_mfa.assert_called_once_with("123456")
+    fake_ha.login.assert_awaited_once()
+    fake_ha.complete_mfa.assert_awaited_once_with("123456")
+
+
+async def test_login_cancels_pending_mfa_when_provider_is_cancelled():
+    """An abandoned MFA prompt releases the login session ha-garmin holds open."""
+    fake_ha = MagicMock()
+    fake_ha.login = AsyncMock(side_effect=GarminMFARequired("MFA required"))
+    fake_ha.complete_mfa = AsyncMock()
+    fake_ha.cancel_mfa = AsyncMock()
+
+    never = asyncio.get_running_loop().create_future()
+
+    async def mfa_provider() -> str:
+        return await never
+
+    auth = GarminDiveAuth(ha_auth=fake_ha, api=MagicMock())
+    task = asyncio.create_task(
+        auth.login(email="x@example.invalid", password="secret", mfa_provider=mfa_provider)
+    )
+    await asyncio.sleep(0)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    fake_ha.cancel_mfa.assert_awaited_once()
+    fake_ha.complete_mfa.assert_not_awaited()
+
+
+async def test_login_without_mfa_provider_cancels_mfa_and_reraises():
+    """With no way to obtain a code, the pending MFA state is released."""
+    fake_ha = MagicMock()
+    fake_ha.login = AsyncMock(side_effect=GarminMFARequired("MFA required"))
+    fake_ha.cancel_mfa = AsyncMock()
+
+    auth = GarminDiveAuth(ha_auth=fake_ha, api=MagicMock())
+    with pytest.raises(GarminMFARequired):
+        await auth.login(email="x@example.invalid", password="secret")
+
+    fake_ha.cancel_mfa.assert_awaited_once()
 
 
 async def test_get_dive_token_refreshes_when_within_skew():

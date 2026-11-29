@@ -67,19 +67,25 @@ class GarminDiveAuth:
     async def login(
         self,
         *,
-        hass: HomeAssistant,
         email: str,
         password: str,
         mfa_provider: MfaProvider | None = None,
     ) -> dict[str, Any]:
-        """Run ha-garmin.login (in executor), handle MFA, exchange to DIVE scope, fetch profile."""
+        """Run ha-garmin login, handle MFA, exchange to DIVE scope, fetch profile."""
         try:
-            await hass.async_add_executor_job(self._ha.login, email, password)
+            await self._ha.login(email, password)
         except GarminMFARequired:
             if mfa_provider is None:
+                await self._ha.cancel_mfa()
                 raise
-            code = await mfa_provider()
-            await hass.async_add_executor_job(self._ha.complete_mfa, code)
+            try:
+                code = await mfa_provider()
+            except BaseException:
+                # The flow was abandoned (or cancelled) while waiting for the
+                # code: release the login session ha-garmin holds open for MFA.
+                await self._ha.cancel_mfa()
+                raise
+            await self._ha.complete_mfa(code)
 
         connect_token = self._ha.di_token  # Connect-API bearer
         assert connect_token is not None, "ha-garmin login completed without setting di_token"

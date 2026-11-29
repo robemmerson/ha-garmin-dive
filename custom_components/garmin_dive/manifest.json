@@ -11,7 +11,7 @@
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/robemmerson/ha-garmin-dive/issues",
   "requirements": [
-    "ha-garmin>=0.1.19,<0.2"
+    "ha-garmin>=0.2.2,<0.3"
   ],
   "version": "1.0.0"
 }

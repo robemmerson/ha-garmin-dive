@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.1](https://github.com/robemmerson/ha-garmin-dive/compare/v1.0.0...v1.0.1) (2026-11-29)
+
+
+### Bug Fixes
+
+* **deps:** require ha-garmin 0.2.x to match Garmin Connect ([#133](https://github.com/robemmerson/ha-garmin-dive/issues/133)) ([3555e8e](https://github.com/robemmerson/ha-garmin-dive/commit/3555e8e2f3df5137422855f07b18bc8f691f11fa))
+
 ## [1.0.0](https://github.com/robemmerson/ha-garmin-dive/compare/v0.3.7...v1.0.0) (2026-07-26)
 
 
